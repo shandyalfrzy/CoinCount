@@ -6,6 +6,8 @@ import numpy as np
 from PIL import Image
 from ultralytics import YOLO
 
+from baca_nominal import baca_nominal
+
 DET_MODEL_PATH = "best_det.pt"
 CLS_MODEL_PATH = "best_cls.pt"
 
@@ -482,6 +484,69 @@ def predict_coin_stage2(src_np: np.ndarray, cx: float, cy: float, r: float, cls_
     )
 
 
+def annotate_coins(pil_rgb: Image.Image, detections: list) -> Image.Image:
+    src_np = np.array(pil_rgb)
+    annotated = src_np.copy()
+    img_h, img_w = annotated.shape[:2]
+    thickness = max(3, int(min(img_w, img_h) / 220))
+    font_scale = max(0.55, min(img_w, img_h) / 900)
+    f_thick = max(1, thickness - 1)
+
+    for d in detections:
+        cls_name = d["nominal"]
+        if cls_name not in NOMINAL_COLORS:
+            continue
+        cx, cy, r = d["cx"], d["cy"], d["r"]
+        color = NOMINAL_COLORS[cls_name]
+        t_color = TEXT_COLORS[cls_name]
+        needs_check = d.get("sumber") == "cls" and not d.get("corrected", False)
+
+        cv2.circle(
+            annotated,
+            (int(round(cx)), int(round(cy))),
+            int(round(r)),
+            color,
+            thickness,
+            cv2.LINE_AA,
+        )
+        if needs_check:
+            cv2.circle(
+                annotated,
+                (int(round(cx)), int(round(cy))),
+                int(round(r)) + thickness,
+                (217, 119, 6),
+                max(2, thickness - 1),
+                cv2.LINE_AA,
+            )
+
+        label = format_rupiah(NOMINAL_VALUES[cls_name])
+        if needs_check:
+            label = f"{label} (?)"
+        (tw, th), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, f_thick)
+        tx = max(4, min(int(round(cx - tw / 2)), img_w - tw - 10))
+        ty = max(int(round(cy - r)) - 6, th + 8)
+
+        cv2.rectangle(
+            annotated,
+            (tx - 4, ty - th - baseline - 2),
+            (tx + tw + 6, ty + 4),
+            color,
+            -1,
+        )
+        cv2.putText(
+            annotated,
+            label,
+            (tx + 1, ty),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            font_scale,
+            t_color,
+            f_thick,
+            cv2.LINE_AA,
+        )
+
+    return Image.fromarray(annotated)
+
+
 def count_coins(
     pil_rgb: Image.Image,
     cls_model: YOLO,
@@ -490,8 +555,6 @@ def count_coins(
     use_yolo_assist: bool = True,
     use_enhance: bool = True,
 ):
-    img_w, img_h = pil_rgb.size
-
     if mode == "sensitif":
         max_p_bukan, min_best_coin, allow_bukan_top1 = 0.55, 0.28, True
     elif mode == "ketat":
@@ -501,12 +564,52 @@ def count_coins(
 
     circles = find_coin_circles(pil_rgb, det_model, mode=mode, use_yolo_assist=use_yolo_assist)
     src_np = np.array(pil_rgb)
-    annotated = src_np.copy()
     detections = []
     filtered_items = []
 
     for c in circles:
         cx, cy, r = c["cx"], c["cy"], c["r"]
+
+        if c["source"] == "yolo":
+            extracted = extract_square_crop(src_np, cx, cy, half=r * 1.06)
+            if extracted is None:
+                continue
+            raw_sq, _, _ = extracted
+            crop_pil = Image.fromarray(raw_sq).convert("RGB")
+            preview_pil = crop_pil.resize((224, 224), Image.BICUBIC)
+            nominal, sumber = baca_nominal(crop_pil, cls_model)
+
+            if nominal is None or str(nominal) not in NOMINAL_VALUES:
+                filtered_items.append(
+                    {
+                        "cls_name": "bukan_koin",
+                        "cls_conf": None,
+                        "cls2": f"sumber:{sumber} | det:{c['det_conf']:.2f}",
+                        "source": f"yolo/{sumber}",
+                        "sumber": sumber,
+                        "crop": preview_pil,
+                    }
+                )
+                continue
+
+            cls_name = str(nominal)
+            detections.append(
+                {
+                    "nominal": cls_name,
+                    "value": NOMINAL_VALUES[cls_name],
+                    "cls_conf": None,
+                    "det_conf": c["det_conf"],
+                    "sumber": sumber,
+                    "cls2": f"sumber:{sumber} | det:{c['det_conf']:.2f}",
+                    "source": c["source"],
+                    "cx": cx,
+                    "cy": cy,
+                    "r": r,
+                    "crop": preview_pil,
+                }
+            )
+            continue
+
         pred = predict_coin_stage2(src_np, cx, cy, r, cls_model, use_enhance=use_enhance)
         if pred is None:
             continue
@@ -535,6 +638,7 @@ def count_coins(
                     "cls_conf": p_bukan if top1_all_name == "bukan_koin" else cls_conf,
                     "cls2": f"{cls2_name}:{top2_conf:.2f} | koin:{p_coin:.2f}",
                     "source": c["source"],
+                    "sumber": "cls",
                     "crop": preview_pil,
                 }
             )
@@ -545,47 +649,15 @@ def count_coins(
                 "nominal": cls_name,
                 "value": NOMINAL_VALUES[cls_name],
                 "cls_conf": cls_conf,
+                "det_conf": c.get("det_conf", 0.0),
+                "sumber": "cls",
                 "cls2": f"{cls2_name}:{top2_conf:.2f} | koin:{p_coin:.2f}",
                 "source": c["source"],
+                "cx": cx,
+                "cy": cy,
+                "r": r,
                 "crop": preview_pil,
             }
         )
 
-        color = NOMINAL_COLORS[cls_name]
-        t_color = TEXT_COLORS[cls_name]
-        thickness = max(3, int(min(img_w, img_h) / 220))
-        cv2.circle(
-            annotated,
-            (int(round(cx)), int(round(cy))),
-            int(round(r)),
-            color,
-            thickness,
-            cv2.LINE_AA,
-        )
-
-        label = format_rupiah(NOMINAL_VALUES[cls_name])
-        font_scale = max(0.55, min(img_w, img_h) / 900)
-        f_thick = max(1, thickness - 1)
-        (tw, th), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, f_thick)
-        tx = max(4, min(int(round(cx - tw / 2)), img_w - tw - 10))
-        ty = max(int(round(cy - r)) - 6, th + 8)
-
-        cv2.rectangle(
-            annotated,
-            (tx - 4, ty - th - baseline - 2),
-            (tx + tw + 6, ty + 4),
-            color,
-            -1,
-        )
-        cv2.putText(
-            annotated,
-            label,
-            (tx + 1, ty),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            font_scale,
-            t_color,
-            f_thick,
-            cv2.LINE_AA,
-        )
-
-    return Image.fromarray(annotated), detections, filtered_items
+    return annotate_coins(pil_rgb, detections), detections, filtered_items
