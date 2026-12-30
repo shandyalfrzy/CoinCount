@@ -33,7 +33,7 @@ from ui_components import (
 
 st.set_page_config(
     page_title="CoinCount — Penghitung Koin Rupiah",
-    page_icon="assets/coin_500.jpg",
+    page_icon=os.path.join(os.path.dirname(__file__), "assets", "CoinCount Logo.png"),
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -47,6 +47,7 @@ def load_cached_models(cls_path: str, det_path: str):
 @st.cache_data
 def load_assets() -> dict:
     return {
+        "wordmark": image_to_data_uri("CoinCount Wordmark.png", trim=True),
         "coin_100": image_to_data_uri("coin_100.jpg"),
         "coin_200": image_to_data_uri("coin_200.jpg"),
         "coin_500": image_to_data_uri("coin_500.jpg"),
@@ -95,7 +96,7 @@ assets = load_assets()
 models_ready = os.path.exists(CLS_MODEL_PATH)
 
 st.markdown(load_styles(), unsafe_allow_html=True)
-st.markdown(render_navbar(models_ready), unsafe_allow_html=True)
+st.markdown(render_navbar(models_ready, assets["wordmark"]), unsafe_allow_html=True)
 st.markdown(render_tool_header(), unsafe_allow_html=True)
 
 if not models_ready:
@@ -313,11 +314,11 @@ if input_image is not None:
                     st.image(d["crop"], use_container_width=True)
                     current_val = overrides_for_key.get(orig_idx, d["nominal"])
                     if current_val == "bukan_koin":
-                        badge = '<span class="cc-pill danger"><span class="cc-pill-dot"></span>Dihapus</span>'
+                        badge = '<span class="cc-pill danger">Dihapus</span>'
                     elif orig_idx in overrides_for_key and current_val != d["nominal"]:
-                        badge = '<span class="cc-pill success"><span class="cc-pill-dot"></span>Dikoreksi</span>'
+                        badge = '<span class="cc-pill success">Dikoreksi</span>'
                     else:
-                        badge = '<span class="cc-pill warning"><span class="cc-pill-dot"></span>Perlu dicek</span>'
+                        badge = '<span class="cc-pill warning">Perlu dicek</span>'
                     st.markdown(
                         f'<div class="cc-check-card-meta"><span>Koin #{orig_idx + 1}</span>{badge}</div>',
                         unsafe_allow_html=True,
@@ -408,5 +409,5 @@ st.markdown(render_editorial_features(), unsafe_allow_html=True)
 st.markdown(render_howto_card(), unsafe_allow_html=True)
 st.markdown(render_capabilities_and_coins(assets), unsafe_allow_html=True)
 st.markdown(render_faq(), unsafe_allow_html=True)
-st.markdown(render_footer(models_ready), unsafe_allow_html=True)
+st.markdown(render_footer(models_ready, assets["wordmark"]), unsafe_allow_html=True)
 st.iframe(SCROLLSPY_HTML, height=1, width=1)

@@ -1,5 +1,8 @@
 import base64
+from io import BytesIO
 from pathlib import Path
+
+from PIL import Image
 
 ASSETS_DIR = Path(__file__).parent / "assets"
 
@@ -9,14 +12,6 @@ DOT_COLORS = {
     "200": "#27AE60",
     "100": "#2980B9",
 }
-
-ICON_COIN = (
-    '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" '
-    'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-    '<circle cx="12" cy="12" r="9"/><path d="M12 7v10"/>'
-    '<path d="M9.5 9.5a2.5 2.5 0 0 1 5 0c0 2-5 1.5-5 4a2.5 2.5 0 0 0 5 0"/>'
-    '</svg>'
-)
 
 ICON_CHECK_MINI = (
     '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" '
@@ -242,11 +237,21 @@ ILLU_APP_PREVIEW = (
 )
 
 
-def image_to_data_uri(filename: str) -> str:
+def image_to_data_uri(filename: str, trim: bool = False) -> str:
     path = ASSETS_DIR / filename
     if not path.exists():
         return ""
     ext = path.suffix.lower().lstrip(".")
+    if trim and ext == "png":
+        with Image.open(path) as img:
+            rgba = img.convert("RGBA")
+            bbox = rgba.getchannel("A").point(lambda a: 255 if a > 10 else 0).getbbox()
+            if bbox:
+                rgba = rgba.crop(bbox)
+            buf = BytesIO()
+            rgba.save(buf, format="PNG")
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        return f"data:image/png;base64,{b64}"
     mime = "jpeg" if ext in ("jpg", "jpeg") else ext
     b64 = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:image/{mime};base64,{b64}"
@@ -257,11 +262,16 @@ def load_styles() -> str:
     return f"<style>{css_path.read_text(encoding='utf-8')}</style>"
 
 
-def render_navbar(models_ready: bool) -> str:
+def render_navbar(models_ready: bool, wordmark_uri: str = "") -> str:
     status = (
-        '<span class="cc-pill success"><span class="cc-pill-dot"></span>Siap</span>'
+        '<span class="cc-pill success">Siap</span>'
         if models_ready
-        else '<span class="cc-pill danger"><span class="cc-pill-dot"></span>Offline</span>'
+        else '<span class="cc-pill danger">Offline</span>'
+    )
+    brand_html = (
+        f'<img class="cc-brand-wordmark" src="{wordmark_uri}" alt="CoinCount"/>'
+        if wordmark_uri
+        else '<span>CoinCount</span>'
     )
     arrow_svg = (
         '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" '
@@ -271,7 +281,7 @@ def render_navbar(models_ready: bool) -> str:
     return (
         '<div class="cc-nav-wrap" id="cc-navbar">'
         '<nav class="cc-nav">'
-        f'<a class="cc-brand" href="#upload"><span class="cc-brand-icon">{ICON_COIN}</span><span>CoinCount</span></a>'
+        f'<a class="cc-brand" href="#upload">{brand_html}</a>'
         '<div class="cc-nav-links">'
         '<a href="#upload" data-section="upload" class="active">Hitung</a>'
         '<a href="#features" data-section="features">Fitur</a>'
@@ -290,7 +300,6 @@ def render_navbar(models_ready: bool) -> str:
 def render_tool_header() -> str:
     return (
         '<div id="upload" class="cc-tool-head">'
-        '<div class="cc-breadcrumb"><span>Beranda</span><span>›</span><strong>Hitung Koin Rupiah</strong></div>'
         '<h1 class="cc-tool-title">Hitung Koin Rupiah Gratis</h1>'
         '<p class="cc-tool-subtitle">Unggah foto atau gunakan kamera untuk mendeteksi pecahan dan menghitung total uang koin otomatis.</p>'
         '</div>'
@@ -374,12 +383,12 @@ def render_results_panel(
             kpi3_cls = "warning"
             kpi3_label = "Perlu Dicek"
             kpi3_value = str(needs_check_count)
-            head_pill = f'<span class="cc-pill warning"><span class="cc-pill-dot"></span>{needs_check_count} Perlu Dicek</span>'
+            head_pill = f'<span class="cc-pill warning">{needs_check_count} Perlu Dicek</span>'
         else:
             kpi3_cls = "success"
             kpi3_label = "Dari OCR"
             kpi3_value = f"{ocr_count}/{total_coins}"
-            head_pill = '<span class="cc-pill success"><span class="cc-pill-dot"></span>Selesai Dihitung</span>'
+            head_pill = '<span class="cc-pill success">Selesai Dihitung</span>'
     else:
         conf_vals = [d["cls_conf"] for d in detections if d.get("cls_conf") is not None]
         avg_conf = (sum(conf_vals) / len(conf_vals)) if conf_vals else 0.0
@@ -387,9 +396,9 @@ def render_results_panel(
         kpi3_label = "Akurasi Avg"
         kpi3_value = f"{avg_conf * 100:.0f}%"
         head_pill = (
-            f'<span class="cc-pill warning"><span class="cc-pill-dot"></span>{needs_check_count} Perlu Dicek</span>'
+            f'<span class="cc-pill warning">{needs_check_count} Perlu Dicek</span>'
             if needs_check_count > 0
-            else '<span class="cc-pill success"><span class="cc-pill-dot"></span>Selesai Dihitung</span>'
+            else '<span class="cc-pill success">Selesai Dihitung</span>'
         )
 
     alerts_html = ""
@@ -581,11 +590,16 @@ def render_faq() -> str:
     )
 
 
-def render_footer(models_ready: bool = True) -> str:
+def render_footer(models_ready: bool = True, wordmark_uri: str = "") -> str:
     status_pill = (
-        '<span class="cc-pill success"><span class="cc-pill-dot"></span>Model Siap Digunakan</span>'
+        '<span class="cc-pill success">Model Siap Digunakan</span>'
         if models_ready
-        else '<span class="cc-pill danger"><span class="cc-pill-dot"></span>Model Tidak Ditemukan</span>'
+        else '<span class="cc-pill danger">Model Tidak Ditemukan</span>'
+    )
+    brand_html = (
+        f'<img class="cc-brand-wordmark" src="{wordmark_uri}" alt="CoinCount"/>'
+        if wordmark_uri
+        else '<span>CoinCount</span>'
     )
     arrow_up = (
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" '
@@ -597,7 +611,7 @@ def render_footer(models_ready: bool = True) -> str:
         '<footer class="cc-footer">'
         '<div class="cc-footer-grid">'
         '<div class="cc-footer-brand">'
-        f'<a class="cc-brand" href="#upload"><span class="cc-brand-icon">{ICON_COIN}</span><span>CoinCount</span></a>'
+        f'<a class="cc-brand" href="#upload">{brand_html}</a>'
         '<p>Aplikasi pendeteksi dan penghitung koin Rupiah otomatis berbasis Computer Vision 2-tahap. Cepat, akurat, dan siap dipakai langsung di browser.</p>'
         f'{status_pill}'
         '</div>'
